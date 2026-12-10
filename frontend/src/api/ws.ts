@@ -12,6 +12,11 @@ const TYPE_KEYS: Record<string, string[][]> = {
   comms_node: [["sites"], ["summary"]],
   stock_level: [["summary"], ["inv"]],
   ground_crew_strength: [["summary"], ["inv"]],
+  plan: [["plans"], ["plan"], ["ops-summary"], ["ops-routes"], ["tasking"], ["scenarios"], ["scenario-response"]],
+  disruption: [["disruptions"], ["ops-summary"], ["scenarios"], ["scenario-response"]],
+  mission: [["missions"], ["ops-summary"], ["ops-missions"], ["plan"]],
+  runway: [["summary"], ["scenario-response"]],
+  scenario: [["scenarios"], ["scenario-response"]],
 };
 
 /** One WebSocket per session: entity changes invalidate queries, new alerts raise toasts (FR-SIM-10). */
@@ -33,6 +38,20 @@ export function useLiveSocket(enabled: boolean) {
         if (lastSeq && msg.seq > lastSeq + 1) qc.invalidateQueries(); // gap: resync over REST
         lastSeq = msg.seq;
         const st = useStore.getState();
+        if (msg.topic === "tracks.sim") return;   // D76: the Ops map no longer draws simulator tracks
+        if (msg.topic === "sim.clock") return st.set({ simClock: msg.data });
+        if (msg.topic === "retask.proposal") {   // D66: the Planner is scripted, so the real planner's proposals stay quiet
+          ["plans", "plan", "disruptions", "ops-summary", "scenarios", "scenario-response"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+          return;
+        }
+        if (msg.topic === "plan.ready" || msg.topic === "disruption") {
+          ["plans", "disruptions", "ops-summary"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+          return;
+        }
+        if (msg.topic === "exercise.inject") {
+          ["exercise", "scenarios", "scenario-response", "summary", "ops-zones", "missions"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+          return st.toast(`Scenario: ${msg.data.message}`, "WARNING");
+        }
         if (msg.topic === "entity.changed") {
           const now = Date.now();
           if (now - lastInvalidate < 2500) return; // throttle refetch storms
@@ -45,7 +64,8 @@ export function useLiveSocket(enabled: boolean) {
           const a = msg.data;
           qc.invalidateQueries({ queryKey: ["alerts"] });
           qc.invalidateQueries({ queryKey: ["base-status"] });
-          if ((a.event === "raised" || a.event === "escalated") && (a.severity === "WARNING" || a.severity === "CRITICAL"))
+          // D85: no map draws unknown tracks any more (D76), so their alerts don't pop up either
+          if ((a.event === "raised" || a.event === "escalated") && (a.severity === "WARNING" || a.severity === "CRITICAL") && a.kind !== "UNKNOWN_TRACK")
             st.toast(a.message, a.severity);
         }
       };

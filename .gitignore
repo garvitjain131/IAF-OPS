@@ -14,5 +14,9 @@ data/runtime/
 
 # local tool output
 .gstack/
+.superpowers/
 data/logs/
 .vite/
+data/dumps/
+data/pipeline.log
+data/screens/
